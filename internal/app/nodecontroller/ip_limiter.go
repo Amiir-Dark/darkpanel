@@ -33,10 +33,21 @@ type OnlineIPSample struct {
 	LastSeenAt time.Time
 }
 
+type OnlineInboundSample struct {
+	UserID     int64
+	InboundTag string
+	LastSeenAt time.Time
+}
+
 type onlineIPSampleKey struct {
 	userID   int64
 	protocol string
 	ip       string
+}
+
+type onlineInboundSampleKey struct {
+	userID     int64
+	inboundTag string
 }
 
 type UserOnlineIPRecord struct {
@@ -54,6 +65,8 @@ type UserOnlineIPRecord struct {
 	Protocols         []string  `json:"protocols,omitempty"`
 	InboundTag        string    `json:"inbound_tag,omitempty"`
 	InboundTags       []string  `json:"inbound_tags,omitempty"`
+	HostName          string    `json:"host_name,omitempty"`
+	HostNames         []string  `json:"host_names,omitempty"`
 	SessionID         string    `json:"session_id,omitempty"`
 	IP                string    `json:"ip,omitempty"`
 	AssignedIP        string    `json:"assigned_ip,omitempty"`
@@ -206,6 +219,110 @@ func (r Repository) StoreNodeOnlineIPs(ctx context.Context, nodeID int64, sample
 	return tx.Commit()
 }
 
+func onlineInboundSamplesFromStats(items []*nodev1.UserUsageSample) []OnlineInboundSample {
+	result := make([]OnlineInboundSample, 0, len(items))
+	observedAt := time.Now().UTC()
+	for _, sample := range items {
+		if sample == nil || sample.GetValue() == 0 {
+			continue
+		}
+		userID, onlineOnly, ok := parseUserUsageSampleUID(sample.GetUid())
+		if !ok || onlineOnly {
+			continue
+		}
+		tag := strings.TrimSpace(sample.GetInboundTag())
+		if tag == "" {
+			continue
+		}
+		result = append(result, OnlineInboundSample{
+			UserID:     userID,
+			InboundTag: tag,
+			LastSeenAt: observedAt,
+		})
+	}
+	return result
+}
+
+func normalizedOnlineInboundSamples(samples []OnlineInboundSample) []OnlineInboundSample {
+	latest := make(map[onlineInboundSampleKey]OnlineInboundSample, len(samples))
+	for _, sample := range samples {
+		tag := strings.TrimSpace(sample.InboundTag)
+		if sample.UserID <= 0 || tag == "" {
+			continue
+		}
+		if sample.LastSeenAt.IsZero() {
+			sample.LastSeenAt = time.Now().UTC()
+		}
+		sample.InboundTag = tag
+		key := onlineInboundSampleKey{userID: sample.UserID, inboundTag: tag}
+		if current, exists := latest[key]; !exists || sample.LastSeenAt.After(current.LastSeenAt) {
+			latest[key] = sample
+		}
+	}
+	result := make([]OnlineInboundSample, 0, len(latest))
+	for _, sample := range latest {
+		result = append(result, sample)
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].UserID != result[j].UserID {
+			return result[i].UserID < result[j].UserID
+		}
+		return result[i].InboundTag < result[j].InboundTag
+	})
+	return result
+}
+
+func (r Repository) StoreNodeOnlineInbounds(ctx context.Context, nodeID int64, samples []OnlineInboundSample) error {
+	if nodeID <= 0 {
+		return nil
+	}
+	if ok, err := r.tableExists(ctx, "user_online_inbounds"); err != nil || !ok {
+		return err
+	}
+	normalized := normalizedOnlineInboundSamples(samples)
+	batchSize := onlineIPWriteBatchSize
+	if r.dialect == "sqlite" {
+		batchSize = 100
+	}
+	onlineIPWriteMu.Lock()
+	defer onlineIPWriteMu.Unlock()
+
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	for start := 0; start < len(normalized); start += batchSize {
+		end := min(start+batchSize, len(normalized))
+		var query strings.Builder
+		query.WriteString("INSERT INTO user_online_inbounds (node_id, user_id, inbound_tag, last_seen_at) VALUES ")
+		args := make([]any, 0, (end-start)*4)
+		for index, sample := range normalized[start:end] {
+			if index > 0 {
+				query.WriteByte(',')
+			}
+			query.WriteString("(?, ?, ?, ?)")
+			args = append(args, nodeID, sample.UserID, sample.InboundTag, r.timeArg(sample.LastSeenAt.UTC()))
+		}
+		if r.dialect == "mysql" || r.dialect == "mariadb" {
+			query.WriteString(" ON DUPLICATE KEY UPDATE last_seen_at = GREATEST(last_seen_at, VALUES(last_seen_at))")
+		} else {
+			query.WriteString(" ON CONFLICT(node_id, user_id, inbound_tag) DO UPDATE SET last_seen_at = CASE WHEN excluded.last_seen_at > user_online_inbounds.last_seen_at THEN excluded.last_seen_at ELSE user_online_inbounds.last_seen_at END")
+		}
+		if _, err := tx.ExecContext(ctx, query.String(), args...); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM user_online_inbounds WHERE node_id = ? AND last_seen_at < ?`,
+		nodeID,
+		r.timeArg(time.Now().UTC().Add(-3*time.Minute)),
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (r Repository) UserOnlineIPs(ctx context.Context, userID int64, cutoff time.Time) ([]UserOnlineIPRecord, error) {
 	if userID <= 0 {
 		return nil, nil
@@ -239,6 +356,43 @@ ORDER BY uoi.last_seen_at DESC, uoi.node_id, uoi.protocol, uoi.ip`,
 		}
 		if err := rows.Close(); err != nil {
 			return nil, err
+		}
+		if len(result) > 0 {
+			if hasInbounds, err := r.tableExists(ctx, "user_online_inbounds"); err == nil && hasInbounds {
+				inRows, err := r.db.QueryContext(ctx, `
+SELECT node_id, inbound_tag
+FROM user_online_inbounds
+WHERE user_id = ? AND last_seen_at >= ?
+ORDER BY last_seen_at DESC, inbound_tag ASC`,
+					userID,
+					r.timeArg(cutoff.UTC().Add(-90*time.Second)),
+				)
+				if err != nil {
+					return nil, err
+				}
+				nodeInbounds := map[int64][]string{}
+				for inRows.Next() {
+					var nID int64
+					var tag string
+					if err := inRows.Scan(&nID, &tag); err != nil {
+						inRows.Close()
+						return nil, err
+					}
+					tag = strings.TrimSpace(tag)
+					if tag != "" {
+						nodeInbounds[nID] = append(nodeInbounds[nID], tag)
+					}
+				}
+				if err := inRows.Close(); err != nil {
+					return nil, err
+				}
+				for i := range result {
+					if tags := nodeInbounds[result[i].NodeID]; len(tags) > 0 {
+						result[i].InboundTags = append([]string(nil), tags...)
+						result[i].InboundTag = tags[0]
+					}
+				}
+			}
 		}
 	}
 	if ok, err := r.tableExists(ctx, "vpn_user_sessions"); err == nil && ok {
@@ -277,6 +431,43 @@ ORDER BY vus.last_seen_at DESC, vus.node_id, vus.protocol, vus.session_id`,
 		}
 		if err := rows.Close(); err != nil {
 			return nil, err
+		}
+		if len(result) > 0 {
+			if hasInbounds, err := r.tableExists(ctx, "user_online_inbounds"); err == nil && hasInbounds {
+				inRows, err := r.db.QueryContext(ctx, `
+SELECT node_id, inbound_tag
+FROM user_online_inbounds
+WHERE user_id = ? AND last_seen_at >= ?
+ORDER BY last_seen_at DESC, inbound_tag ASC`,
+					userID,
+					r.timeArg(cutoff.UTC().Add(-90*time.Second)),
+				)
+				if err != nil {
+					return nil, err
+				}
+				nodeInbounds := map[int64][]string{}
+				for inRows.Next() {
+					var nID int64
+					var tag string
+					if err := inRows.Scan(&nID, &tag); err != nil {
+						inRows.Close()
+						return nil, err
+					}
+					tag = strings.TrimSpace(tag)
+					if tag != "" {
+						nodeInbounds[nID] = append(nodeInbounds[nID], tag)
+					}
+				}
+				if err := inRows.Close(); err != nil {
+					return nil, err
+				}
+				for i := range result {
+					if tags := nodeInbounds[result[i].NodeID]; len(tags) > 0 {
+						result[i].InboundTags = append([]string(nil), tags...)
+						result[i].InboundTag = tags[0]
+					}
+				}
+			}
 		}
 	}
 	sort.Slice(result, func(i, j int) bool {

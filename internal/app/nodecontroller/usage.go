@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	mysqlDriver "github.com/go-sql-driver/mysql"
 	nodev1 "github.com/darkpanel/darkpanel/internal/proto/node/v1"
+	mysqlDriver "github.com/go-sql-driver/mysql"
 )
 
 const (
@@ -173,6 +173,9 @@ func (c Controller) collectUsageForNode(
 		}
 		if err := c.storeNodeOnlineIPsWithRetry(ctx, node.ID, onlineIPSamplesFromBatch(userBatch.GetOnlineIps())); err != nil {
 			result.Errors = append(result.Errors, fmt.Sprintf("node %d online IPs: %s", node.ID, err.Error()))
+		}
+		if err := c.storeNodeOnlineInboundsWithRetry(ctx, node.ID, onlineInboundSamplesFromStats(userBatch.GetStats())); err != nil {
+			result.Errors = append(result.Errors, fmt.Sprintf("node %d online inbounds: %s", node.ID, err.Error()))
 		}
 	}
 
@@ -366,6 +369,12 @@ func (c Controller) storeCollectedUsageWithRetry(ctx context.Context, node NodeR
 func (c Controller) storeNodeOnlineIPsWithRetry(ctx context.Context, nodeID int64, samples []OnlineIPSample) error {
 	return retryTransientUsageWrite(ctx, func() error {
 		return c.repo.StoreNodeOnlineIPs(ctx, nodeID, samples)
+	})
+}
+
+func (c Controller) storeNodeOnlineInboundsWithRetry(ctx context.Context, nodeID int64, samples []OnlineInboundSample) error {
+	return retryTransientUsageWrite(ctx, func() error {
+		return c.repo.StoreNodeOnlineInbounds(ctx, nodeID, samples)
 	})
 }
 

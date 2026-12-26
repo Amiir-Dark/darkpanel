@@ -1136,9 +1136,12 @@ export const UsersTable = () => {
 								) : (
 									<div className="max-h-56 space-y-2 overflow-y-auto">
 										{userIps.map((item, i) => {
-											const nodeLabel = Array.isArray(item.node_names) && item.node_names.length
-												? item.node_names.join(", ")
-												: item.node_name || "";
+											const hostLabel = Array.isArray(item.host_names) && item.host_names.length
+												? item.host_names.join(", ")
+												: item.host_name ||
+													(Array.isArray(item.inbound_tags) && item.inbound_tags.length
+														? item.inbound_tags.join(", ")
+														: item.inbound_tag || "");
 											const operatorLabel = item.operator_owner || item.operator_short_name || "";
 											return (
 												<div
@@ -1148,7 +1151,7 @@ export const UsersTable = () => {
 													<div className="min-w-0">
 														<div className="truncate font-mono text-ink">{item.ip}</div>
 														<div className="truncate text-[11px] text-ink-tertiary">
-															{[nodeLabel, operatorLabel].filter(Boolean).join(" · ") || "—"}
+															{[hostLabel, operatorLabel].filter(Boolean).join(" · ") || "—"}
 														</div>
 													</div>
 													<div className="flex shrink-0 items-center gap-1.5">

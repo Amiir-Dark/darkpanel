@@ -239,3 +239,54 @@ INSERT INTO vpn_user_sessions (node_id, user_id, protocol, session_id, assigned_
 		t.Fatalf("blocked IP = %q, want %q", got, want)
 	}
 }
+
+func TestStoreNodeOnlineInboundsAndUserOnlineIPsAttachesInboundTags(t *testing.T) {
+	ctx := context.Background()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "online-inbounds.db")+"?_pragma=busy_timeout(30000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	for _, stmt := range []string{
+		`CREATE TABLE nodes (id INTEGER PRIMARY KEY, name TEXT, status TEXT)`,
+		`CREATE TABLE user_online_ips (id INTEGER PRIMARY KEY AUTOINCREMENT, node_id INTEGER NOT NULL, user_id INTEGER NOT NULL, protocol TEXT NOT NULL, ip TEXT NOT NULL, last_seen_at DATETIME NOT NULL, UNIQUE(node_id, user_id, protocol, ip))`,
+		`CREATE TABLE user_online_inbounds (id INTEGER PRIMARY KEY AUTOINCREMENT, node_id INTEGER NOT NULL, user_id INTEGER NOT NULL, inbound_tag TEXT NOT NULL, last_seen_at DATETIME NOT NULL, UNIQUE(node_id, user_id, inbound_tag))`,
+		`INSERT INTO nodes (id, name, status) VALUES (7, 'DE-2', 'connected')`,
+	} {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	now := time.Now().UTC()
+	repo := NewRepository(db, "sqlite")
+	if err := repo.StoreNodeOnlineIPs(ctx, 7, []OnlineIPSample{{
+		UserID:     42,
+		Protocol:   "xray",
+		IP:         "2.190.91.132",
+		LastSeenAt: now,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	samples := onlineInboundSamplesFromStats([]*nodev1.UserUsageSample{
+		{Uid: "42.user", Value: 512, InboundTag: "vless-cdn"},
+		{Uid: "42.user", Value: 0, InboundTag: "ignored-zero"},
+		{Uid: "42.user", Value: 128, InboundTag: "vless-direct"},
+	})
+	if err := repo.StoreNodeOnlineInbounds(ctx, 7, samples); err != nil {
+		t.Fatal(err)
+	}
+
+	records, err := repo.UserOnlineIPs(ctx, 42, now.Add(-time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	collapsed := collapseUserOnlineIPs(records)
+	if len(collapsed) != 1 {
+		t.Fatalf("collapsed count = %d, want 1", len(collapsed))
+	}
+	if len(collapsed[0].InboundTags) != 2 || collapsed[0].InboundTags[0] != "vless-cdn" || collapsed[0].InboundTags[1] != "vless-direct" {
+		t.Fatalf("inbound_tags = %#v, want [vless-cdn vless-direct]", collapsed[0].InboundTags)
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	adminapp "github.com/darkpanel/darkpanel/internal/app/admin"
+	"github.com/darkpanel/darkpanel/internal/app/nodecontroller"
 	telegramapp "github.com/darkpanel/darkpanel/internal/app/telegram"
 	"github.com/darkpanel/darkpanel/internal/app/usage"
 	userapp "github.com/darkpanel/darkpanel/internal/app/user"
@@ -304,10 +305,109 @@ func (s *Server) handleUserIPs(w http.ResponseWriter, r *http.Request, username 
 		return
 	}
 	records = s.enrichOnlineIPRecords(ctx, records)
+	records = s.enrichUserOnlineIPHosts(ctx, result.ServiceID, records)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"username": result.Username,
 		"ips":      records,
 	})
+}
+
+func (s *Server) enrichUserOnlineIPHosts(ctx context.Context, serviceID *int64, records []nodecontroller.UserOnlineIPRecord) []nodecontroller.UserOnlineIPRecord {
+	if len(records) == 0 || s.db == nil {
+		return records
+	}
+	tagSet := map[string]struct{}{}
+	tags := make([]string, 0)
+	for _, record := range records {
+		for _, tag := range record.InboundTags {
+			tag = strings.TrimSpace(tag)
+			if tag == "" {
+				continue
+			}
+			if _, ok := tagSet[tag]; !ok {
+				tagSet[tag] = struct{}{}
+				tags = append(tags, tag)
+			}
+		}
+		if tag := strings.TrimSpace(record.InboundTag); tag != "" {
+			if _, ok := tagSet[tag]; !ok {
+				tagSet[tag] = struct{}{}
+				tags = append(tags, tag)
+			}
+		}
+	}
+	if len(tags) == 0 {
+		return records
+	}
+
+	hostsByTag := map[string][]string{}
+	placeholders := strings.TrimRight(strings.Repeat("?,", len(tags)), ",")
+	if serviceID != nil && *serviceID > 0 {
+		args := make([]any, 0, len(tags)+1)
+		args = append(args, *serviceID)
+		for _, tag := range tags {
+			args = append(args, tag)
+		}
+		if rows, err := s.db.QueryContext(ctx, `
+SELECT h.inbound_tag, COALESCE(NULLIF(TRIM(h.remark), ''), NULLIF(TRIM(h.address), ''), h.inbound_tag)
+FROM hosts h
+JOIN service_hosts sh ON sh.host_id = h.id
+WHERE sh.service_id = ? AND COALESCE(h.is_disabled, 0) = 0 AND h.inbound_tag IN (`+placeholders+`)
+ORDER BY h.sort ASC, h.id ASC`, args...); err == nil {
+			for rows.Next() {
+				var tag, label string
+				if scanErr := rows.Scan(&tag, &label); scanErr == nil {
+					hostsByTag[tag] = appendUnique(hostsByTag[tag], strings.TrimSpace(label))
+				}
+			}
+			_ = rows.Close()
+		}
+	}
+
+	missingTags := make([]string, 0)
+	for _, tag := range tags {
+		if len(hostsByTag[tag]) == 0 {
+			missingTags = append(missingTags, tag)
+		}
+	}
+	if len(missingTags) > 0 {
+		missingPlaceholders := strings.TrimRight(strings.Repeat("?,", len(missingTags)), ",")
+		args := make([]any, 0, len(missingTags))
+		for _, tag := range missingTags {
+			args = append(args, tag)
+		}
+		if rows, err := s.db.QueryContext(ctx, `
+SELECT h.inbound_tag, COALESCE(NULLIF(TRIM(h.remark), ''), NULLIF(TRIM(h.address), ''), h.inbound_tag)
+FROM hosts h
+WHERE COALESCE(h.is_disabled, 0) = 0 AND h.inbound_tag IN (`+missingPlaceholders+`)
+ORDER BY h.sort ASC, h.id ASC`, args...); err == nil {
+			for rows.Next() {
+				var tag, label string
+				if scanErr := rows.Scan(&tag, &label); scanErr == nil {
+					hostsByTag[tag] = appendUnique(hostsByTag[tag], strings.TrimSpace(label))
+				}
+			}
+			_ = rows.Close()
+		}
+	}
+
+	for index := range records {
+		recordTags := records[index].InboundTags
+		if len(recordTags) == 0 && strings.TrimSpace(records[index].InboundTag) != "" {
+			recordTags = []string{records[index].InboundTag}
+		}
+		var names []string
+		for _, tag := range recordTags {
+			for _, name := range hostsByTag[strings.TrimSpace(tag)] {
+				names = appendUnique(names, name)
+			}
+		}
+		if len(names) > 0 {
+			records[index].HostNames = names
+			records[index].HostName = strings.Join(names, ", ")
+		}
+	}
+	return records
 }
 
 func (s *Server) handleUserHWIDsGet(w http.ResponseWriter, r *http.Request, username string) {

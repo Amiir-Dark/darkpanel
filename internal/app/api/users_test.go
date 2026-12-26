@@ -230,3 +230,49 @@ func userReadRequest(t *testing.T, server *Server, method string, path string, t
 	server.Handler().ServeHTTP(rec, req)
 	return rec
 }
+
+func TestUserIPsResolvesConnectedHostsForService(t *testing.T) {
+	server, db := testUserReadServer(t)
+	insertMasterAPIAdmin(t, db, 1, "owner", "pass123", adminapp.RoleFullAccess, adminapp.StatusActive)
+	for _, stmt := range []string{
+		`CREATE TABLE nodes (id INTEGER PRIMARY KEY, name TEXT, status TEXT)`,
+		`CREATE TABLE user_online_inbounds (node_id INTEGER, user_id INTEGER, inbound_tag TEXT, last_seen_at DATETIME)`,
+		`CREATE TABLE hosts (id INTEGER PRIMARY KEY, inbound_tag TEXT, remark TEXT, address TEXT, is_disabled INTEGER DEFAULT 0, sort INTEGER DEFAULT 0)`,
+		`CREATE TABLE service_hosts (service_id INTEGER, host_id INTEGER, sort INTEGER DEFAULT 0)`,
+		`INSERT INTO nodes (id, name, status) VALUES (7, 'DE-2', 'connected')`,
+		`INSERT INTO users (id, username, admin_id, status, credential_key, service_id, created_at) VALUES (10, 'alice', 1, 'active', 'keyalice', 3, CURRENT_TIMESTAMP)`,
+		`INSERT INTO hosts (id, inbound_tag, remark, address, is_disabled, sort) VALUES
+			(1, 'vless-cdn', 'CDN-Host', 'cdn.example.com', 0, 1),
+			(2, 'vless-cdn', 'Other-Service-Host', 'other.example.com', 0, 2)`,
+		`INSERT INTO service_hosts (service_id, host_id, sort) VALUES (3, 1, 1)`,
+		`INSERT INTO user_online_ips (node_id, user_id, protocol, ip, last_seen_at) VALUES (7, 10, 'xray', '2.190.91.132', CURRENT_TIMESTAMP)`,
+		`INSERT INTO user_online_inbounds (node_id, user_id, inbound_tag, last_seen_at) VALUES (7, 10, 'vless-cdn', CURRENT_TIMESTAMP)`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("exec %q: %v", stmt, err)
+		}
+	}
+
+	token := adminBearerToken(t, server, "owner", "pass123")
+	rec := userReadRequest(t, server, http.MethodGet, "/api/user/alice/ips", token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("user ips status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Username string `json:"username"`
+		IPs      []struct {
+			IP        string   `json:"ip"`
+			HostName  string   `json:"host_name"`
+			HostNames []string `json:"host_names"`
+		} `json:"ips"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.IPs) != 1 {
+		t.Fatalf("ips len = %d, want 1", len(body.IPs))
+	}
+	if body.IPs[0].HostName != "CDN-Host" || len(body.IPs[0].HostNames) != 1 || body.IPs[0].HostNames[0] != "CDN-Host" {
+		t.Fatalf("unexpected host resolution: %#v", body.IPs[0])
+	}
+}

@@ -263,6 +263,9 @@ func collapseUserOnlineIPs(records []UserOnlineIPRecord) []UserOnlineIPRecord {
 		addRecordValue(current.nodes, item.NodeName)
 		addRecordValue(current.protocols, normalizedOnlineProtocol(item.Protocol))
 		addRecordValue(current.inbounds, item.InboundTag)
+		for _, tag := range item.InboundTags {
+			addRecordValue(current.inbounds, tag)
+		}
 		addRecordValue(current.assignedIPs, item.AssignedIP)
 	}
 	result := make([]UserOnlineIPRecord, 0, len(order))
@@ -271,6 +274,9 @@ func collapseUserOnlineIPs(records []UserOnlineIPRecord) []UserOnlineIPRecord {
 		current.record.NodeNames = sortedRecordValues(current.nodes)
 		current.record.Protocols = sortedRecordValues(current.protocols)
 		current.record.InboundTags = sortedRecordValues(current.inbounds)
+		if current.record.InboundTag == "" && len(current.record.InboundTags) > 0 {
+			current.record.InboundTag = current.record.InboundTags[0]
+		}
 		current.record.AssignedIPs = sortedRecordValues(current.assignedIPs)
 		result = append(result, current.record)
 	}
