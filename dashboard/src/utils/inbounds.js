@@ -42,6 +42,7 @@ export const protocolOptions = [
     "openvpn",
     "wireguard",
     "amneziawg",
+    "ikev2",
 ];
 export const shadowsocksNetworkOptions = ["tcp,udp", "tcp", "udp"];
 export const streamNetworks = [
