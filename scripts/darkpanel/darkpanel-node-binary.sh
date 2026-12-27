@@ -1322,6 +1322,141 @@ EOF
     systemctl daemon-reload
 }
 
+ensure_ikev2_strongswan_compat() {
+    if ! command -v apt-get >/dev/null 2>&1; then
+        return 0
+    fi
+    if ! dpkg -s libcharon-extauth-plugins >/dev/null 2>&1 || ! dpkg -s strongswan >/dev/null 2>&1; then
+        DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1 || true
+        DEBIAN_FRONTEND=noninteractive apt-get install -y -qq strongswan libcharon-extra-plugins libcharon-extauth-plugins libstrongswan-extra-plugins strongswan-swanctl python3 >/dev/null 2>&1 || true
+    fi
+    if [ ! -s /usr/share/strongswan/templates/database/sqlite.sql ] && [ ! -s /usr/share/strongswan/templates/database/sqlite.sql.gz ] && [ ! -s /usr/share/doc/strongswan/examples/sqlite.sql ]; then
+        mkdir -p /usr/share/strongswan/templates/database 2>/dev/null || true
+        curl -fsSL https://raw.githubusercontent.com/strongswan/strongswan/master/src/pool/sqlite.sql -o /usr/share/strongswan/templates/database/sqlite.sql 2>/dev/null || true
+    fi
+    if [ -x /usr/sbin/ipsec ] && ! grep -q "REBECCA_IKEV2_WRAPPER" /usr/sbin/ipsec 2>/dev/null; then
+        [ -f /usr/sbin/ipsec.real ] || mv /usr/sbin/ipsec /usr/sbin/ipsec.real
+        cat << 'WRAPPER_EOF' > /usr/sbin/ipsec
+#!/usr/bin/env python3
+# REBECCA_IKEV2_WRAPPER
+import ipaddress, os, re, shutil, sqlite3, sys
+
+def ikev2_dirs():
+    candidates = []
+    env_dir = os.environ.get("REBECCA_DATA_DIR") or os.environ.get("REBECCA_NODE_DATA_DIR")
+    if env_dir:
+        candidates.append(os.path.join(env_dir, "remote-access", "ikev2"))
+    candidates.extend([
+        "/var/lib/darkpanel-node/remote-access/ikev2",
+        "/var/lib/rebecca-node/remote-access/ikev2",
+    ])
+    return [d for i, d in enumerate(candidates) if d not in candidates[:i]]
+
+def active_ikev2_dir():
+    for d in ikev2_dirs():
+        if os.path.isdir(d):
+            return d
+    return ikev2_dirs()[0]
+
+def pool_cidr(db_path):
+    if os.path.exists(db_path):
+        try:
+            conn = sqlite3.connect(db_path)
+            row = conn.execute("SELECT start, end FROM pools LIMIT 1").fetchone()
+            conn.close()
+            if row and row[0] and row[1]:
+                return str(list(ipaddress.summarize_address_range(
+                    ipaddress.IPv4Address(row[0]), ipaddress.IPv4Address(row[1])
+                ))[0])
+        except Exception:
+            pass
+    return "10.70.0.0/16"
+
+def fix_ipsec_configs():
+    src = active_ikev2_dir()
+    mapping = [
+        (f"{src}/server.key", "/etc/ipsec.d/private/rebecca-ikev2.key", 0o600),
+        (f"{src}/server.crt", "/etc/ipsec.d/certs/rebecca-ikev2.crt", 0o644),
+        (f"{src}/ca.crt", "/etc/ipsec.d/cacerts/rebecca-ikev2-ca.crt", 0o644),
+    ]
+    for s, d, mode in mapping:
+        if os.path.exists(s):
+            os.makedirs(os.path.dirname(d), exist_ok=True)
+            shutil.copyfile(s, d)
+            os.chmod(d, mode)
+
+    cidr = pool_cidr(f"{src}/leases.db")
+    for path in ("/etc/ipsec.conf", "/etc/ipsec.secrets"):
+        if not os.path.exists(path):
+            continue
+        with open(path, "r") as f:
+            text = f.read()
+        fixed = text
+        if path.endswith(".conf"):
+            fixed = re.sub(r'(\bmobike\s*=\s*)true\b', r'\1yes', fixed)
+            fixed = re.sub(r'(\bmobike\s*=\s*)false\b', r'\1no', fixed)
+            fixed = re.sub(r'(\breauth\s*=\s*)true\b', r'\1yes', fixed)
+            fixed = re.sub(r'(\breauth\s*=\s*)false\b', r'\1no', fixed)
+            fixed = re.sub(r'^\s*(?:rekeytime|rekey)\s*=\s*\d+s?$', '  rekey=yes', fixed, flags=re.M)
+            fixed = re.sub(r'(\brightsourceip\s*=\s*)%rebecca-ikev2\b', r'\g<1>' + cidr, fixed)
+        for s, d, _ in mapping:
+            fixed = fixed.replace(s, d)
+        if fixed != text:
+            with open(path, "w") as f:
+                f.write(fixed)
+
+if len(sys.argv) < 2 or sys.argv[1] != "pool":
+    fix_ipsec_configs()
+    os.execv("/usr/sbin/ipsec.real", ["/usr/sbin/ipsec.real"] + sys.argv[1:])
+
+args = sys.argv[2:]
+db_path = os.path.join(active_ikev2_dir(), "leases.db")
+name = None
+addr = None
+timeout = 0
+i = 0
+while i < len(args):
+    a = args[i]
+    if a in ("--replace", "--add") and i + 1 < len(args):
+        name = args[i + 1]; i += 2
+    elif a == "--addresses" and i + 1 < len(args):
+        addr = args[i + 1]; i += 2
+    elif a == "--timeout" and i + 1 < len(args):
+        timeout = int(args[i + 1]); i += 2
+    else:
+        i += 1
+
+if not name or not addr:
+    sys.exit(0)
+
+if "-" in addr:
+    s, e = addr.split("-", 1)
+    start_ip = ipaddress.IPv4Address(s.strip())
+    end_ip = ipaddress.IPv4Address(e.strip())
+else:
+    net = ipaddress.IPv4Network(addr.strip(), strict=False)
+    start_ip = net.network_address + 1
+    end_ip = net.broadcast_address - 1
+
+os.makedirs(os.path.dirname(db_path), exist_ok=True)
+conn = sqlite3.connect(db_path)
+cur = conn.cursor()
+cur.execute("DELETE FROM addresses WHERE pool IN (SELECT id FROM pools WHERE name = ?)", (name,))
+cur.execute("DELETE FROM pools WHERE name = ?", (name,))
+cur.execute("INSERT INTO pools (name, start, end, timeout) VALUES (?, ?, ?, ?)",
+            (name, start_ip.packed, end_ip.packed, timeout))
+pool_id = cur.lastrowid
+cur.executemany(
+    "INSERT INTO addresses (pool, address, identity, acquired, released) VALUES (?, ?, 0, 0, 1)",
+    [(pool_id, ipaddress.IPv4Address(ip).packed) for ip in range(int(start_ip), int(end_ip) + 1)]
+)
+conn.commit()
+conn.close()
+WRAPPER_EOF
+        chmod +x /usr/sbin/ipsec
+    fi
+}
+
 install_latest_xray_for_binary_node() {
     mkdir -p "$APP_DIR/scripts" "$DATA_DIR/xray-core"
     colorized_echo blue "Installing Xray core ${XRAY_CORE_VERSION:-$DEFAULT_XRAY_CORE_VERSION} for binary node"
@@ -1529,6 +1664,7 @@ install_binary_rebecca_node() {
 
     write_node_binary_release_metadata "${resolved_version:-$node_version}" "$binary_arch" "${artifact_url:-${node_asset_url:-}}"
     echo "binary" > "$INSTALL_MODE_FILE"
+    ensure_ikev2_strongswan_compat
     create_binary_rebecca_node_service
     rm -rf "$tmp_dir"
     colorized_echo green "DarkPanel-node binary files installed successfully"
