@@ -172,8 +172,8 @@ func normalizeIKEv2Settings(settings map[string]any) map[string]any {
 	out["auth_mode"] = authMode
 	for key, fallback := range map[string]string{
 		"server_identity": "",
-		"ike_proposals":   "aes256-sha256-modp2048,aes256-sha384-modp3072,aes256gcm16-prfsha384-ecp384",
-		"esp_proposals":   "aes256-sha256,aes256gcm16-ecp384",
+		"ike_proposals":   "aes256-sha256-modp2048,aes256-sha384-modp3072,aes256gcm16-prfsha384-ecp384,aes256-sha1-modp1024,aes128-sha1-modp1024",
+		"esp_proposals":   "aes256-sha256,aes256gcm16-ecp384,aes256gcm16,aes256-sha1,aes128-sha1",
 		"fragmentation":   "yes",
 	} {
 		value := strings.TrimSpace(stringValue(out[key]))
