@@ -873,7 +873,7 @@ export const InboundFormModal = ({ isOpen, mode, initialValue, isSubmitting, exi
                 description: error instanceof Error ? error.message : undefined,
             });
         }
-    }, [form, t, toast]);
+    }, [currentProtocol, form, t, toast]);
     const handleClearEchCert = useCallback(() => {
         form.setValue("tlsEchServerKeys", "", { shouldDirty: true });
         form.setValue("tlsEchConfigList", "", { shouldDirty: true });
@@ -911,10 +911,11 @@ export const InboundFormModal = ({ isOpen, mode, initialValue, isSubmitting, exi
         finally {
             setOVCertLoading(false);
         }
-    }, [form, t, toast]);
+    }, [currentProtocol, form, t, toast]);
     const handleGenerateAnyConnectSelfSigned = useCallback(async () => {
-        const names = form
-            .getValues("raCertificateNames")
+        const rawNames = form.getValues("raCertificateNames").trim() ||
+            (currentProtocol === "ikev2" ? form.getValues("raServerIdentity").trim() : "");
+        const names = rawNames
             .split(/[\n,]/)
             .map((value) => value.trim())
             .filter(Boolean);
@@ -924,6 +925,9 @@ export const InboundFormModal = ({ isOpen, mode, initialValue, isSubmitting, exi
                 message: t("inbounds.anyconnect.certificateNamesRequired"),
             });
             return;
+        }
+        if (!form.getValues("raCertificateNames").trim()) {
+            form.setValue("raCertificateNames", names.join("\n"), { shouldDirty: true });
         }
         setAnyConnectCertLoading(true);
         try {
@@ -958,7 +962,7 @@ export const InboundFormModal = ({ isOpen, mode, initialValue, isSubmitting, exi
         finally {
             setAnyConnectCertLoading(false);
         }
-    }, [form, t, toast]);
+    }, [currentProtocol, form, t, toast]);
     const handleGenerateWGKeypair = useCallback(async () => {
         setWGKeyLoading(true);
         try {
@@ -988,7 +992,7 @@ export const InboundFormModal = ({ isOpen, mode, initialValue, isSubmitting, exi
         finally {
             setWGKeyLoading(false);
         }
-    }, [form, t, toast]);
+    }, [currentProtocol, form, t, toast]);
     const handleGenerateMldsa65 = useCallback(async () => {
         try {
             const { seed, verify } = await generateMldsa65();
@@ -1010,7 +1014,7 @@ export const InboundFormModal = ({ isOpen, mode, initialValue, isSubmitting, exi
                 description: error instanceof Error ? error.message : undefined,
             });
         }
-    }, [form, t, toast]);
+    }, [currentProtocol, form, t, toast]);
     const handleClearMldsa65 = useCallback(() => {
         form.setValue("realityMldsa65Seed", "", { shouldDirty: true });
         form.setValue("realityMldsa65Verify", "", { shouldDirty: true });
@@ -1121,7 +1125,7 @@ export const InboundFormModal = ({ isOpen, mode, initialValue, isSubmitting, exi
         form.setValue("vlessEncryption", match.encryption ?? "", {
             shouldDirty: true,
         });
-    }, [form, t, toast]);
+    }, [currentProtocol, form, t, toast]);
     const handleAuthSelection = useCallback(async (label) => {
         if (!label) {
             form.setValue("vlessDecryption", "", { shouldDirty: true });
@@ -2234,7 +2238,7 @@ export const InboundFormModal = ({ isOpen, mode, initialValue, isSubmitting, exi
 														<Switch {...register("raRedirectGateway")}/>
 													</FormControl>
 												</SimpleGrid>
-												{currentProtocol === "anyconnect" && (<Stack spacing={2}>
+												{(currentProtocol === "anyconnect" || currentProtocol === "ikev2") && (<Stack spacing={2}>
 														<FormControl isInvalid={Boolean(errors.raCertificateNames)}>
 															{ovLabel("inbounds.anyconnect.certificateNames", "Certificate domains / IPs", "inbounds.anyconnect.help.certificateNames", "Domains and IPs stored in the generated certificate SAN, one per line.")}
 															<Textarea rows={2} {...register("raCertificateNames")} placeholder={"vpn.example.com\n203.0.113.10"}/>
