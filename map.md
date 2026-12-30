@@ -182,7 +182,7 @@ go build -o darkpanel-bot ./cmd/darkpanel_bot
 
 ### 6.3 Migrationها
 - موتور goose: `internal/app/migrations/runner.go`.
-- شماره‌ی آخرین نسخه در `latestGooseVersion` نگه داشته می‌شود (اکنون **70**)؛
+- شماره‌ی آخرین نسخه در `latestGooseVersion` نگه داشته می‌شود (اکنون **71**)؛
   هر migration جدید باید این مقدار را یکی جلو ببرد و نامش `0000NN_توضیح.go` باشد.
 - الگوهای موجود: `addColumn`, `ensureSubscriptionSettingsTable`, `CreateTableIfMissing`,
   `NormalizeDialect`, `HasTable`.
