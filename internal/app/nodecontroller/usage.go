@@ -147,8 +147,8 @@ func (c Controller) collectUsageForNode(
 			}
 			value := int64(sample.GetValue())
 			if onlineOnly {
-				userDeltas = append(userDeltas, UserUsageDelta{UserID: userID, Online: true})
-				result.UserSamples++
+				// Ignore zero-traffic online heartbeats so idle sockets do not
+				// inflate user_presence.online_at or online user counts.
 				continue
 			}
 			if value > 0 {

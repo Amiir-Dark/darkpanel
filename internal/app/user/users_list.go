@@ -255,7 +255,6 @@ LEFT JOIN services s ON u.service_id = s.id
 LEFT JOIN user_subscription_access usa ON usa.user_id = u.id`
 }
 
-
 func (r Repository) usersSummary(ctx context.Context, filter usersFilter) (usersSummary, error) {
 	keyJSON, err := json.Marshal(struct {
 		Where []string
@@ -330,7 +329,7 @@ func (r Repository) queryUsersSummary(ctx context.Context, filter usersFilter) (
 	}
 	result.usageTotal += resetUsage
 
-	// 3. Online users count - only scans activity from the last 20 seconds.
+	// 3. Online users count - only scans active/on_hold users with activity from the last 20 seconds.
 	cutoff := dbTime(online.Cutoff(time.Now()))
 	onlineQuery := `SELECT COUNT(DISTINCT active_user.user_id) FROM (
 		SELECT uoi.user_id
@@ -347,6 +346,11 @@ func (r Repository) queryUsersSummary(ctx context.Context, filter usersFilter) (
 		FROM user_presence up
 		WHERE up.online_at >= ?
 	) active_user JOIN users u ON u.id = active_user.user_id` + filter.whereSQL()
+	if strings.TrimSpace(filter.whereSQL()) == "" {
+		onlineQuery += ` WHERE LOWER(COALESCE(u.status, '')) IN ('active', 'on_hold')`
+	} else {
+		onlineQuery += ` AND LOWER(COALESCE(u.status, '')) IN ('active', 'on_hold')`
+	}
 
 	onlineArgs := append([]any{cutoff, cutoff, cutoff}, filter.args...)
 	var onlineCount int64
@@ -559,7 +563,9 @@ func (r Repository) populateUsersRowStats(ctx context.Context, rows []usersListR
 	for i := range rows {
 		uid := rows[i].id
 		rows[i].item.LifetimeUsedTraffic = rows[i].item.UsedTraffic + resetTotals[uid]
-		if onlineSet[uid] {
+		status := strings.ToLower(strings.TrimSpace(rows[i].item.Status))
+		canBeOnline := status == "active" || status == "on_hold"
+		if canBeOnline && onlineSet[uid] {
 			rows[i].item.IsOnline = true
 			ts := nowStr
 			rows[i].item.OnlineAt = &ts

@@ -255,7 +255,8 @@ export const UsersTable = () => {
 				) : (
 					users.map((user) => {
 						const live = liveUserStats?.[user.username];
-						const isOnline = live?.is_online ?? user.is_online;
+						const canBeOnline = user.status === "active" || user.status === "on_hold";
+						const isOnline = canBeOnline && Boolean(live?.is_online ?? user.is_online);
 						const used = user.used_traffic ?? 0;
 						const dataLimit = user.data_limit ?? 0;
 						const pct = dataLimit > 0 ? Math.min(100, Math.round((used / dataLimit) * 100)) : 0;
@@ -511,7 +512,8 @@ export const UsersTable = () => {
 							) : (
 								users.map((user) => {
 									const live = liveUserStats?.[user.username];
-									const isOnline = live?.is_online ?? user.is_online;
+									const canBeOnline = user.status === "active" || user.status === "on_hold";
+									const isOnline = canBeOnline && Boolean(live?.is_online ?? user.is_online);
 									const used = user.used_traffic ?? 0;
 									const dataLimit = user.data_limit ?? 0;
 									const pct = dataLimit > 0 ? Math.min(100, Math.round((used / dataLimit) * 100)) : 0;
@@ -1071,13 +1073,15 @@ export const UsersTable = () => {
 							<div className="flex items-center gap-2">
 								<span
 									className={`h-2 w-2 rounded-full ${
-										(liveUserStats?.[connectionsUser.username]?.is_online ?? connectionsUser.is_online)
+										((connectionsUser.status === "active" || connectionsUser.status === "on_hold") &&
+											Boolean(liveUserStats?.[connectionsUser.username]?.is_online ?? connectionsUser.is_online))
 											? "bg-emerald-400"
 											: "bg-ink-tertiary"
 									}`}
 								/>
 								<span className="font-medium text-ink">
-									{(liveUserStats?.[connectionsUser.username]?.is_online ?? connectionsUser.is_online)
+									{((connectionsUser.status === "active" || connectionsUser.status === "on_hold") &&
+										Boolean(liveUserStats?.[connectionsUser.username]?.is_online ?? connectionsUser.is_online))
 										? "Online"
 										: "Offline"}
 								</span>

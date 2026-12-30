@@ -261,7 +261,7 @@ INNER JOIN (
 	FROM user_presence up
 	WHERE up.online_at >= ?
 ) o ON o.user_id = u.id
-WHERE u.status != ?` + adminFilter
+WHERE u.status != ? AND LOWER(COALESCE(u.status, '')) IN ('active', 'on_hold')` + adminFilter
 
 	var count, usage int64
 	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&count, &usage); err != nil {
