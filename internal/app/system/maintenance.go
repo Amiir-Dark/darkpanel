@@ -799,8 +799,8 @@ func NewGitHubUpdateChecker() *GitHubUpdateChecker {
 		ManifestBranch: firstEnv("REBECCA_BINARY_DEV_MANIFEST_BRANCH", "dev-build-manifest"),
 		ManifestPath:   "dev-builds.json",
 		Now:            time.Now,
-		CacheTTL:       10 * time.Minute,
-		ErrorTTL:       5 * time.Minute,
+		CacheTTL:       2 * time.Minute,
+		ErrorTTL:       1 * time.Minute,
 	}
 }
 
@@ -847,12 +847,34 @@ func (c *GitHubUpdateChecker) Status(ctx context.Context, repo string, current *
 
 	c.mu.Lock()
 	c.cache[key] = githubUpdateCacheEntry{status: cloneUpdateStatus(status), expiresAt: now.Add(ttl)}
+	if status.Target != nil && strings.TrimSpace(*status.Target) != "" && c.catalog != nil {
+		if cachedCatalog, ok := c.catalog[repo]; ok && !catalogContainsVersion(cachedCatalog.catalog, strings.TrimSpace(*status.Target)) {
+			delete(c.catalog, repo)
+		}
+	}
 	delete(c.inFlight, key)
 	call.status = cloneUpdateStatus(status)
 	close(call.done)
 	c.mu.Unlock()
 
 	return status
+}
+
+func catalogContainsVersion(catalog BuildCatalog, version string) bool {
+	if version == "" {
+		return true
+	}
+	for _, item := range catalog.Stable {
+		if strings.EqualFold(strings.TrimSpace(item.Version), version) {
+			return true
+		}
+	}
+	for _, item := range catalog.Dev {
+		if strings.EqualFold(strings.TrimSpace(item.Version), version) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *GitHubUpdateChecker) Builds(ctx context.Context, repo string) (BuildCatalog, error) {
