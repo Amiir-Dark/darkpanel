@@ -109,7 +109,7 @@ func TestParseMigratesWebSocketHostAndNormalizesLog(t *testing.T) {
 	}
 }
 
-func TestNormalizePayloadRemovesLegacyReverseAndRemovedTLSFields(t *testing.T) {
+func TestNormalizePayloadPreservesDomainReverseAndRemovesTLSFields(t *testing.T) {
 	cfg := map[string]any{
 		"reverse": map[string]any{
 			"bridges": []any{map[string]any{"tag": "old-bridge", "domain": "bridge.example"}},
@@ -135,12 +135,13 @@ func TestNormalizePayloadRemovesLegacyReverseAndRemovedTLSFields(t *testing.T) {
 	}
 
 	normalized := NormalizePayload(cfg)
-	if _, ok := normalized["reverse"]; ok {
-		t.Fatal("legacy reverse config was not removed")
+	reverseCfg := mapValue(normalized["reverse"])
+	if len(listOfMaps(reverseCfg["bridges"])) != 1 || len(listOfMaps(reverseCfg["portals"])) != 1 {
+		t.Fatalf("domain reverse config should be preserved: %#v", reverseCfg)
 	}
 	rules := listOfMaps(mapValue(normalized["routing"])["rules"])
-	if len(rules) != 1 || stringValue(rules[0]["outboundTag"]) != "direct" {
-		t.Fatalf("legacy reverse routing rules were not removed: %#v", rules)
+	if len(rules) != 3 {
+		t.Fatalf("domain reverse routing rules should be preserved: %#v", rules)
 	}
 	inboundTLS := mapValue(mapValue(listOfMaps(normalized["inbounds"])[0]["streamSettings"])["tlsSettings"])
 	if _, ok := inboundTLS["allowInsecure"]; ok {

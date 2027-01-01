@@ -1334,12 +1334,28 @@ ensure_ikev2_strongswan_compat() {
         mkdir -p /usr/share/strongswan/templates/database 2>/dev/null || true
         curl -fsSL https://raw.githubusercontent.com/strongswan/strongswan/master/src/pool/sqlite.sql -o /usr/share/strongswan/templates/database/sqlite.sql 2>/dev/null || true
     fi
-    if [ -x /usr/sbin/ipsec ] && ! grep -q "REBECCA_IKEV2_WRAPPER" /usr/sbin/ipsec 2>/dev/null; then
+    # Disable vici plugin so rebecca-node cannot terminate active IKEv2 sessions via vici.
+    if [ -f /etc/strongswan.d/charon/vici.conf ]; then
+        if [ ! -f /etc/strongswan.d/charon/vici.conf.bak ]; then
+            cp /etc/strongswan.d/charon/vici.conf /etc/strongswan.d/charon/vici.conf.bak 2>/dev/null || true
+        fi
+        sed -i 's/^\s*load\s*=.*/    load = no/' /etc/strongswan.d/charon/vici.conf 2>/dev/null || true
+    fi
+    # Clamp TCP MSS for IKEv2 client subnet so tunneled connections don't stall on MTU fragmentation.
+    if command -v iptables >/dev/null 2>&1; then
+        iptables -t mangle -C FORWARD -d 10.70.0.0/16 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1280 2>/dev/null \
+            || iptables -t mangle -I FORWARD 1 -d 10.70.0.0/16 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1280 2>/dev/null || true
+        iptables -t mangle -C FORWARD -s 10.70.0.0/16 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1280 2>/dev/null \
+            || iptables -t mangle -I FORWARD 1 -s 10.70.0.0/16 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1280 2>/dev/null || true
+    fi
+    if [ -x /usr/sbin/ipsec ] && ! grep -q "REBECCA_IKEV2_WRAPPER_V2" /usr/sbin/ipsec 2>/dev/null; then
         [ -f /usr/sbin/ipsec.real ] || mv /usr/sbin/ipsec /usr/sbin/ipsec.real
         cat << 'WRAPPER_EOF' > /usr/sbin/ipsec
 #!/usr/bin/env python3
-# REBECCA_IKEV2_WRAPPER
-import ipaddress, os, re, shutil, sqlite3, sys
+# REBECCA_IKEV2_WRAPPER_V2
+import hashlib, ipaddress, os, re, shutil, sqlite3, subprocess, sys
+
+HASH_FILE = "/run/rebecca-ikev2-update.sha256"
 
 def ikev2_dirs():
     candidates = []
@@ -1372,6 +1388,33 @@ def pool_cidr(db_path):
             pass
     return "10.70.0.0/16"
 
+def ensure_tcpmss(cidr):
+    if not shutil.which("iptables"):
+        return
+    for flag in ("-d", "-s"):
+        check = ["iptables", "-t", "mangle", "-C", "FORWARD", flag, cidr, "-p", "tcp", "--tcp-flags", "SYN,RST", "SYN", "-j", "TCPMSS", "--set-mss", "1280"]
+        if subprocess.call(check, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) != 0:
+            add = ["iptables", "-t", "mangle", "-I", "FORWARD", "1", flag, cidr, "-p", "tcp", "--tcp-flags", "SYN,RST", "SYN", "-j", "TCPMSS", "--set-mss", "1280"]
+            subprocess.call(add, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+def config_digest():
+    h = hashlib.sha256()
+    for path in (
+        "/etc/ipsec.conf",
+        "/etc/ipsec.secrets",
+        "/etc/ipsec.d/private/rebecca-ikev2.key",
+        "/etc/ipsec.d/certs/rebecca-ikev2.crt",
+        "/etc/ipsec.d/cacerts/rebecca-ikev2-ca.crt",
+    ):
+        h.update(path.encode())
+        if os.path.exists(path):
+            try:
+                with open(path, "rb") as f:
+                    h.update(f.read())
+            except Exception:
+                pass
+    return h.hexdigest()
+
 def fix_ipsec_configs():
     src = active_ikev2_dir()
     mapping = [
@@ -1386,6 +1429,7 @@ def fix_ipsec_configs():
             os.chmod(d, mode)
 
     cidr = pool_cidr(f"{src}/leases.db")
+    ensure_tcpmss(cidr)
     for path in ("/etc/ipsec.conf", "/etc/ipsec.secrets"):
         if not os.path.exists(path):
             continue
@@ -1407,6 +1451,29 @@ def fix_ipsec_configs():
 
 if len(sys.argv) < 2 or sys.argv[1] != "pool":
     fix_ipsec_configs()
+    cmd = sys.argv[1] if len(sys.argv) >= 2 else ""
+    if cmd == "update":
+        digest = config_digest()
+        try:
+            with open(HASH_FILE, "r") as f:
+                prev = f.read().strip()
+        except Exception:
+            prev = ""
+        if prev == digest:
+            sys.exit(0)
+        rc = subprocess.call(["/usr/sbin/ipsec.real"] + sys.argv[1:])
+        if rc == 0:
+            try:
+                with open(HASH_FILE, "w") as f:
+                    f.write(digest)
+            except Exception:
+                pass
+        sys.exit(rc)
+    if cmd in ("restart", "start", "stop") and os.path.exists(HASH_FILE):
+        try:
+            os.remove(HASH_FILE)
+        except Exception:
+            pass
     os.execv("/usr/sbin/ipsec.real", ["/usr/sbin/ipsec.real"] + sys.argv[1:])
 
 args = sys.argv[2:]

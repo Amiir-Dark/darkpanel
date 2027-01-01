@@ -17,44 +17,40 @@ func ReverseClients(value any) []any {
 	return result
 }
 
-func removeLegacyReverse(config map[string]any) {
-	legacy := mapValue(config["reverse"])
-	if len(legacy) == 0 {
+func normalizeReverse(config map[string]any) {
+	reverseCfg := mapValue(config["reverse"])
+	if len(reverseCfg) == 0 {
 		delete(config, "reverse")
 		return
 	}
 
-	bridgeTags := map[string]struct{}{}
-	for _, bridge := range listOfMaps(legacy["bridges"]) {
-		if tag := strings.TrimSpace(stringValue(bridge["tag"])); tag != "" {
-			bridgeTags[tag] = struct{}{}
-		}
-	}
-	portalTags := map[string]struct{}{}
-	for _, portal := range listOfMaps(legacy["portals"]) {
-		if tag := strings.TrimSpace(stringValue(portal["tag"])); tag != "" {
-			portalTags[tag] = struct{}{}
-		}
-	}
-
-	routing := mapValue(config["routing"])
-	if len(routing) > 0 {
-		rules := listOfMaps(routing["rules"])
-		next := make([]any, 0, len(rules))
-		for _, rule := range rules {
-			if _, removed := portalTags[stringValue(rule["outboundTag"])]; removed {
+	normalizeEntries := func(value any) []any {
+		entries := listOfMaps(value)
+		result := make([]any, 0, len(entries))
+		for _, entry := range entries {
+			tag := strings.TrimSpace(stringValue(entry["tag"]))
+			domain := strings.TrimSpace(stringValue(entry["domain"]))
+			if tag == "" || domain == "" {
 				continue
 			}
-			inboundTags := stringList(rule["inboundTag"])
-			if len(inboundTags) == 1 {
-				if _, removed := bridgeTags[inboundTags[0]]; removed {
-					continue
-				}
-			}
-			next = append(next, rule)
+			item := deepCopyMap(entry)
+			item["tag"] = tag
+			item["domain"] = domain
+			result = append(result, item)
 		}
-		routing["rules"] = next
-		config["routing"] = routing
+		return result
 	}
-	delete(config, "reverse")
+
+	next := map[string]any{}
+	if bridges := normalizeEntries(reverseCfg["bridges"]); len(bridges) > 0 {
+		next["bridges"] = bridges
+	}
+	if portals := normalizeEntries(reverseCfg["portals"]); len(portals) > 0 {
+		next["portals"] = portals
+	}
+	if len(next) == 0 {
+		delete(config, "reverse")
+		return
+	}
+	config["reverse"] = next
 }

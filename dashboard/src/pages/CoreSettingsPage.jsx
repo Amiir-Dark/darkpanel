@@ -324,8 +324,10 @@ const buildReverseRows = (config) => {
         });
         rows.push({
             key: `internal-${outbound?.tag ?? "vless"}-${tag}`,
+            protocolMode: "vless",
             type: "internal",
             tag,
+            domain: "",
             connectionTag: String(outbound?.tag ?? ""),
             credentialId: account.id,
             flow: account.flow,
@@ -342,8 +344,10 @@ const buildReverseRows = (config) => {
                 continue;
             rows.push({
                 key: `public-${inbound?.tag ?? "vless"}-${tag}-${client?.id ?? ""}`,
+                protocolMode: "vless",
                 type: "public",
                 tag,
+                domain: "",
                 connectionTag: String(inbound?.tag ?? ""),
                 credentialId: String(client?.id ?? ""),
                 flow: String(client?.flow ?? ""),
@@ -354,10 +358,85 @@ const buildReverseRows = (config) => {
             });
         }
     }
+    const domainMatches = (rule, domain) => {
+        const list = stringArray(rule?.domain);
+        const normalized = String(domain ?? "").trim().toLowerCase();
+        if (!normalized || !list.length)
+            return false;
+        return list.some((item) => {
+            const v = String(item).trim().toLowerCase();
+            return v === normalized || v === `full:${normalized}`;
+        });
+    };
+    for (const bridge of config?.reverse?.bridges ?? []) {
+        const tag = String(bridge?.tag ?? "").trim();
+        const domain = String(bridge?.domain ?? "").trim();
+        if (!tag || !domain)
+            continue;
+        const connRule = rules.find((rule) => {
+            const tags = stringArray(rule.inboundTag);
+            return tags.length === 1 && tags[0] === tag && domainMatches(rule, domain);
+        });
+        const targetRule = rules.find((rule) => {
+            const tags = stringArray(rule.inboundTag);
+            return tags.length === 1 && tags[0] === tag && !stringArray(rule.domain).length;
+        });
+        rows.push({
+            key: `domain-internal-${tag}`,
+            protocolMode: "domain",
+            type: "internal",
+            tag,
+            domain,
+            connectionTag: String(connRule?.outboundTag ?? ""),
+            credentialId: "",
+            flow: "",
+            targetTag: String(targetRule?.outboundTag ?? ""),
+            inboundTags: [],
+        });
+    }
+    for (const portal of config?.reverse?.portals ?? []) {
+        const tag = String(portal?.tag ?? "").trim();
+        const domain = String(portal?.domain ?? "").trim();
+        if (!tag || !domain)
+            continue;
+        const connRule = rules.find((rule) => rule.outboundTag === tag && domainMatches(rule, domain));
+        rows.push({
+            key: `domain-public-${tag}`,
+            protocolMode: "domain",
+            type: "public",
+            tag,
+            domain,
+            connectionTag: String(stringArray(connRule?.inboundTag)[0] ?? ""),
+            credentialId: "",
+            flow: "",
+            targetTag: "",
+            inboundTags: Array.from(new Set(rules
+                .filter((rule) => rule.outboundTag === tag && !stringArray(rule.domain).length)
+                .flatMap((rule) => stringArray(rule.inboundTag)))),
+        });
+    }
     return rows.map((row, index) => ({ ...row, index }));
 };
 const removeReverseFromConfig = (config, reverse) => {
-    if (reverse.type === "internal") {
+    if (reverse.protocolMode === "domain") {
+        if (config?.reverse) {
+            if (reverse.type === "internal" && Array.isArray(config.reverse.bridges)) {
+                config.reverse.bridges = config.reverse.bridges.filter((item) => String(item?.tag ?? "").trim() !== reverse.tag);
+            }
+            if (reverse.type === "public" && Array.isArray(config.reverse.portals)) {
+                config.reverse.portals = config.reverse.portals.filter((item) => String(item?.tag ?? "").trim() !== reverse.tag);
+            }
+            const hasBridges = Array.isArray(config.reverse.bridges) && config.reverse.bridges.length > 0;
+            const hasPortals = Array.isArray(config.reverse.portals) && config.reverse.portals.length > 0;
+            if (!hasBridges)
+                delete config.reverse.bridges;
+            if (!hasPortals)
+                delete config.reverse.portals;
+            if (!hasBridges && !hasPortals)
+                delete config.reverse;
+        }
+    }
+    else if (reverse.type === "internal") {
         const outbound = (config.outbounds ?? []).find((item) => item?.tag === reverse.connectionTag);
         if (outbound?.settings)
             delete outbound.settings.reverse;
@@ -377,7 +456,6 @@ const removeReverseFromConfig = (config, reverse) => {
             return !(tags.length === 1 && tags[0] === reverse.tag);
         });
     }
-    delete config.reverse;
 };
 // UX credit: the compact Xray settings panels and row action flow are
 // intentionally inspired by 3x-ui's Xray settings page.
@@ -1560,6 +1638,53 @@ export const CoreSettingsPage = () => {
             : -1;
         if (oldReverse)
             removeReverseFromConfig(cfg, oldReverse);
+        if (reverse.protocolMode === "domain") {
+            const domain = String(reverse.domain ?? "").trim();
+            if (!cfg.reverse || typeof cfg.reverse !== "object")
+                cfg.reverse = {};
+            const nextRules = [];
+            if (reverse.type === "internal") {
+                if (!Array.isArray(cfg.reverse.bridges))
+                    cfg.reverse.bridges = [];
+                cfg.reverse.bridges.push({ tag: reverse.tag, domain });
+                nextRules.push({
+                    type: "field",
+                    inboundTag: [reverse.tag],
+                    domain: [`full:${domain}`],
+                    outboundTag: reverse.interconnectionOutboundTag,
+                });
+                nextRules.push({
+                    type: "field",
+                    inboundTag: [reverse.tag],
+                    outboundTag: reverse.outboundTag,
+                });
+            }
+            else {
+                if (!Array.isArray(cfg.reverse.portals))
+                    cfg.reverse.portals = [];
+                cfg.reverse.portals.push({ tag: reverse.tag, domain });
+                nextRules.push({
+                    type: "field",
+                    inboundTag: [reverse.interconnectionInboundTag],
+                    domain: [`full:${domain}`],
+                    outboundTag: reverse.tag,
+                });
+                nextRules.push({
+                    type: "field",
+                    inboundTag: reverse.inboundTags,
+                    outboundTag: reverse.tag,
+                });
+            }
+            const insertAt = oldRuleIndex >= 0
+                ? Math.min(oldRuleIndex, cfg.routing.rules.length)
+                : 0;
+            cfg.routing.rules.splice(insertAt, 0, ...nextRules);
+            form.setValue("config", cfg, { shouldDirty: true });
+            syncRoutingRuleDisplay(cfg.routing.rules);
+            setJsonKey((prev) => prev + 1);
+            handleReverseModalClose();
+            return;
+        }
         let nextRule;
         if (reverse.type === "internal") {
             const outbound = (cfg.outbounds ?? []).find((item) => item?.tag === reverse.interconnectionOutboundTag &&
@@ -1639,7 +1764,6 @@ export const CoreSettingsPage = () => {
             ? Math.min(oldRuleIndex, cfg.routing.rules.length)
             : cfg.routing.rules.length;
         cfg.routing.rules.splice(insertAt, 0, nextRule);
-        delete cfg.reverse;
         form.setValue("config", cfg, { shouldDirty: true });
         syncRoutingRuleDisplay(cfg.routing.rules);
         setJsonKey((prev) => prev + 1);
@@ -2094,8 +2218,10 @@ export const CoreSettingsPage = () => {
         if (!editingReverseRow)
             return null;
         return {
+            protocolMode: editingReverseRow.protocolMode || "vless",
             type: editingReverseRow.type,
             tag: editingReverseRow.tag,
+            domain: editingReverseRow.domain || "reverse.xui",
             credentialId: editingReverseRow.credentialId,
             flow: editingReverseRow.flow,
             interconnectionOutboundTag: editingReverseRow.type === "internal"
@@ -2886,7 +3012,12 @@ export const CoreSettingsPage = () => {
             id: "tag",
             header: t("pages.xray.reverse.tag"),
             priority: "high",
-            cell: (reverse) => renderTextValue(reverse.tag),
+            cell: (reverse) => (<VStack align="start" spacing={0.5}>
+					{renderTextValue(reverse.tag)}
+					{reverse.protocolMode === "domain" && reverse.domain && (<Text fontSize="xs" color="gray.400" fontFamily="mono">
+							{reverse.domain}
+						</Text>)}
+				</VStack>),
             mobileSummary: true,
         },
         {

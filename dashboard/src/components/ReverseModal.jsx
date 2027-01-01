@@ -58,7 +58,9 @@ const generateUuid = () => {
 
 const defaultValues = (reverseCount) => ({
 	type: "internal",
+	protocolMode: "vless",
 	tag: `reverse-${reverseCount + 1}`,
+	domain: "reverse.xui",
 	credentialId: generateUuid(),
 	flow: "",
 	interconnectionOutboundTag: "",
@@ -146,7 +148,10 @@ export const ReverseModal = ({
 	}, [form, initialReverse, isOpen, reverseCount]);
 
 	const type = form.watch("type");
+	const protocolMode = form.watch("protocolMode") || "vless";
+	const isDomainMode = protocolMode === "domain";
 	const tag = form.watch("tag");
+	const domain = form.watch("domain") || "";
 	const credentialId = form.watch("credentialId");
 	const connectionOutbound = form.watch("interconnectionOutboundTag");
 	const connectionDetails = vlessOutboundDetails?.[connectionOutbound];
@@ -157,10 +162,12 @@ export const ReverseModal = ({
 
 	const duplicateTag = existingTags.includes(tag.trim());
 	const tagInvalid = !tag.trim() || duplicateTag;
+	const domainInvalid = isDomainMode && !domain.trim();
 	const credentialInvalid =
-		type === "public" && !uuidPattern.test(credentialId.trim());
+		!isDomainMode && type === "public" && !uuidPattern.test(credentialId.trim());
 	const isValid =
 		!tagInvalid &&
+		!domainInvalid &&
 		!credentialInvalid &&
 		(type === "internal"
 			? Boolean(connectionOutbound && targetOutbound)
@@ -185,7 +192,9 @@ export const ReverseModal = ({
 		if (!isValid) return;
 		onSubmit({
 			...values,
+			protocolMode: values.protocolMode || "vless",
 			tag: values.tag.trim(),
+			domain: (values.domain || "").trim(),
 			credentialId: values.credentialId.trim(),
 			flow: values.flow.trim(),
 			inboundTags: values.inboundTags ?? [],
@@ -284,28 +293,92 @@ export const ReverseModal = ({
 									})}
 								</SimpleGrid>
 
-								<FormControl isInvalid={tagInvalid}>
-									<FormLabel>{t("pages.xray.reverse.tag")}</FormLabel>
-									<Input
-										{...form.register("tag")}
-										size="sm"
-										fontFamily="mono"
-										placeholder="reverse-1"
-									/>
-									{tagInvalid ? (
-										<FormErrorMessage>
-											{duplicateTag
-												? t("pages.xray.reverse.tagDuplicate")
-												: t("pages.xray.reverse.tagError")}
-										</FormErrorMessage>
-									) : (
-										<FormHelperText>
-											{type === "public"
-												? t("pages.xray.reverse.tagPendingHint")
-												: t("pages.xray.reverse.tagHint")}
-										</FormHelperText>
-									)}
+								<FormControl mb={3}>
+									<FormLabel>{t("pages.xray.reverse.mode", "Protocol mode")}</FormLabel>
+									<HStack spacing={2}>
+										{[
+											{
+												value: "vless",
+												label: t("pages.xray.reverse.modeVless", "VLESS Native"),
+											},
+											{
+												value: "domain",
+												label: t(
+													"pages.xray.reverse.modeDomain",
+													"Domain (x-ui / 3x-ui)",
+												),
+											},
+										].map((opt) => {
+											const active = protocolMode === opt.value;
+											return (
+												<Button
+													key={opt.value}
+													size="xs"
+													variant={active ? "solid" : "outline"}
+													colorScheme={active ? "primary" : "gray"}
+													onClick={() =>
+														form.setValue("protocolMode", opt.value, {
+															shouldDirty: true,
+														})
+													}
+												>
+													{opt.label}
+												</Button>
+											);
+										})}
+									</HStack>
 								</FormControl>
+
+								<XrayFieldGrid>
+									<FormControl isInvalid={tagInvalid}>
+										<FormLabel>{t("pages.xray.reverse.tag")}</FormLabel>
+										<Input
+											{...form.register("tag")}
+											size="sm"
+											fontFamily="mono"
+											placeholder="reverse-1"
+										/>
+										{tagInvalid ? (
+											<FormErrorMessage>
+												{duplicateTag
+													? t("pages.xray.reverse.tagDuplicate")
+													: t("pages.xray.reverse.tagError")}
+											</FormErrorMessage>
+										) : (
+											<FormHelperText>
+												{type === "public"
+													? t("pages.xray.reverse.tagPendingHint")
+													: t("pages.xray.reverse.tagHint")}
+											</FormHelperText>
+										)}
+									</FormControl>
+									{isDomainMode && (
+										<FormControl isInvalid={domainInvalid}>
+											<FormLabel>{t("pages.xray.reverse.domain", "Domain")}</FormLabel>
+											<Input
+												{...form.register("domain")}
+												size="sm"
+												fontFamily="mono"
+												placeholder="reverse.xui"
+											/>
+											{domainInvalid ? (
+												<FormErrorMessage>
+													{t(
+														"pages.xray.reverse.domainRequired",
+														"Enter the shared reverse domain.",
+													)}
+												</FormErrorMessage>
+											) : (
+												<FormHelperText>
+													{t(
+														"pages.xray.reverse.domainHelp",
+														"Shared reverse domain (must match the Domain on x-ui / 3x-ui, e.g. reverse.xui).",
+													)}
+												</FormHelperText>
+											)}
+										</FormControl>
+									)}
+								</XrayFieldGrid>
 							</XrayDialogSection>
 
 							{type === "internal" ? (
@@ -318,11 +391,20 @@ export const ReverseModal = ({
 									<XrayFieldGrid>
 										<FormControl isInvalid={!connectionOutbound}>
 											<FormLabel>
-												{t("pages.xray.reverse.vlessOutbound")}
+												{isDomainMode
+													? t(
+															"pages.xray.reverse.interconnectionOutbound",
+															"Interconnection outbound",
+														)
+													: t("pages.xray.reverse.vlessOutbound")}
 											</FormLabel>
 											<SearchableTagSelect
 												mode="single"
-												options={vlessOutboundOptions ?? vlessOutboundTags}
+												options={
+													isDomainMode
+														? (outboundOptions ?? outboundTags)
+														: (vlessOutboundOptions ?? vlessOutboundTags)
+												}
 												value={connectionOutbound}
 												onChange={(value) =>
 													form.setValue("interconnectionOutboundTag", value, {
@@ -342,10 +424,15 @@ export const ReverseModal = ({
 												}
 											/>
 											<FormHelperText>
-												{t(
-													"pages.xray.reverse.vlessOutboundHelp",
-													"VLESS outbound pointing to your public Portal server.",
-												)}
+												{isDomainMode
+													? t(
+															"pages.xray.reverse.interconnectionOutboundHelp",
+															"Outbound pointing to the x-ui / 3x-ui Portal server.",
+														)
+													: t(
+															"pages.xray.reverse.vlessOutboundHelp",
+															"VLESS outbound pointing to your public Portal server.",
+														)}
 											</FormHelperText>
 											<FormErrorMessage>
 												{t("pages.xray.reverse.vlessOutboundRequired")}
@@ -389,7 +476,7 @@ export const ReverseModal = ({
 												{t("pages.xray.reverse.targetRequired")}
 											</FormErrorMessage>
 										</FormControl>
-										{connectionDetails && (
+										{!isDomainMode && connectionDetails && (
 											<>
 												<FormControl>
 													<FormLabel>
@@ -459,11 +546,16 @@ export const ReverseModal = ({
 									<XrayFieldGrid>
 										<FormControl isInvalid={!connectionInbound}>
 											<FormLabel>
-												{t("pages.xray.reverse.vlessInbound")}
+												{isDomainMode
+													? t(
+															"pages.xray.reverse.interconnectionInbound",
+															"Interconnection inbound",
+														)
+													: t("pages.xray.reverse.vlessInbound")}
 											</FormLabel>
 											<SearchableTagSelect
 												mode="single"
-												options={vlessInboundTags}
+												options={isDomainMode ? inboundTags : vlessInboundTags}
 												value={connectionInbound}
 												onChange={(value) =>
 													form.setValue("interconnectionInboundTag", value, {
@@ -474,15 +566,22 @@ export const ReverseModal = ({
 												searchPlaceholder={t("search")}
 											/>
 											<FormHelperText>
-												{t(
-													"pages.xray.reverse.vlessInboundHelp",
-													"VLESS inbound that accepts the incoming Bridge connection.",
-												)}
+												{isDomainMode
+													? t(
+															"pages.xray.reverse.interconnectionInboundHelp",
+															"Inbound that receives the Bridge tunnel connection (for example, inbound-443).",
+														)
+													: t(
+															"pages.xray.reverse.vlessInboundHelp",
+															"VLESS inbound that accepts the incoming Bridge connection.",
+														)}
 											</FormHelperText>
 											<FormErrorMessage>
 												{t("pages.xray.reverse.vlessInboundRequired")}
 											</FormErrorMessage>
 										</FormControl>
+										{!isDomainMode && (
+											<>
 										<FormControl isInvalid={credentialInvalid}>
 											<FormLabel>
 												{t("pages.xray.reverse.credentialId")}
@@ -563,6 +662,8 @@ export const ReverseModal = ({
 												searchPlaceholder={t("search")}
 											/>
 										</FormControl>
+											</>
+										)}
 										<FormControl isInvalid={!sourceInbounds.length}>
 											<FormLabel>
 												{t("pages.xray.reverse.sourceInbounds")}
@@ -661,23 +762,27 @@ export const ReverseModal = ({
 									)}
 								</Flex>
 								<Text fontSize="11px" color={mutedText} mt={2}>
-									{type === "internal"
-										? t(
-												"pages.xray.reverse.rulePreviewInternal",
-												"Auto rule: inboundTag [{{tag}}] → outboundTag [{{target}}]",
-												{
-													tag: safeTag,
-													target: targetOutbound || "?",
-												},
-											)
-										: t(
-												"pages.xray.reverse.rulePreviewPublic",
-												"Auto rule: inboundTag [{{sources}}] → outboundTag [{{tag}}]",
-												{
-													sources: sourceInbounds.join(", ") || "?",
-													tag: safeTag,
-												},
-											)}
+									{isDomainMode
+										? type === "internal"
+											? `Rules: [${safeTag}] + domain [full:${domain.trim() || "?"}] → [${connectionOutbound || "?"}] | [${safeTag}] → [${targetOutbound || "?"}]`
+											: `Rules: [${connectionInbound || "?"}] + domain [full:${domain.trim() || "?"}] → [${safeTag}] | [${sourceInbounds.join(", ") || "?"}] → [${safeTag}]`
+										: type === "internal"
+											? t(
+													"pages.xray.reverse.rulePreviewInternal",
+													"Auto rule: inboundTag [{{tag}}] → outboundTag [{{target}}]",
+													{
+														tag: safeTag,
+														target: targetOutbound || "?",
+													},
+												)
+											: t(
+													"pages.xray.reverse.rulePreviewPublic",
+													"Auto rule: inboundTag [{{sources}}] → outboundTag [{{tag}}]",
+													{
+														sources: sourceInbounds.join(", ") || "?",
+														tag: safeTag,
+													},
+												)}
 								</Text>
 							</Box>
 						</VStack>

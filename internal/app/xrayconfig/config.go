@@ -159,7 +159,7 @@ func Parse(input any, opts Options) (*Config, error) {
 
 func NormalizePayload(payload map[string]any) map[string]any {
 	cfg := deepCopyMap(payload)
-	removeLegacyReverse(cfg)
+	normalizeReverse(cfg)
 	for _, inbound := range listOfMaps(cfg["inbounds"]) {
 		normalizeRemovedTLSFields(mapValue(inbound["streamSettings"]), true)
 	}
