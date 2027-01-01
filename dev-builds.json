@@ -1,9 +1,49 @@
 {
   "schema_version": 1,
   "project": "DarkPanel",
-  "latest": "main-e3b2646",
-  "updated_at": "2027-01-01T04:56:29Z",
+  "latest": "main-4e507ed",
+  "updated_at": "2027-01-01T05:03:30Z",
   "builds": [
+    {
+      "tag": "main-4e507ed",
+      "sha": "4e507ede0091eb2ffacf0589e7fe95b87458f48d",
+      "branch": "main",
+      "workflow": "Binary Build",
+      "run_id": "53091744100",
+      "run_number": "205",
+      "created_at": "2027-01-01T05:03:30Z",
+      "release_tag": "dev-builds",
+      "assets": {
+        "linux-arm64": {
+          "name": "rebecca-linux-arm64-main-4e507ed.tar.gz",
+          "url": "https://github.com/Amiir-Dark/darkpanel/releases/download/dev-builds/rebecca-linux-arm64-main-4e507ed.tar.gz"
+        },
+        "linux-amd64": {
+          "name": "rebecca-linux-amd64-main-4e507ed.tar.gz",
+          "url": "https://github.com/Amiir-Dark/darkpanel/releases/download/dev-builds/rebecca-linux-amd64-main-4e507ed.tar.gz"
+        }
+      }
+    },
+    {
+      "tag": "dev-4e507ed",
+      "sha": "4e507ede0091eb2ffacf0589e7fe95b87458f48d",
+      "branch": "main",
+      "workflow": "Binary Build",
+      "run_id": "53091744100",
+      "run_number": "205",
+      "created_at": "2027-01-01T05:03:30Z",
+      "release_tag": "dev-builds",
+      "assets": {
+        "linux-arm64": {
+          "name": "rebecca-linux-arm64-main-4e507ed.tar.gz",
+          "url": "https://github.com/Amiir-Dark/darkpanel/releases/download/dev-builds/rebecca-linux-arm64-main-4e507ed.tar.gz"
+        },
+        "linux-amd64": {
+          "name": "rebecca-linux-amd64-main-4e507ed.tar.gz",
+          "url": "https://github.com/Amiir-Dark/darkpanel/releases/download/dev-builds/rebecca-linux-amd64-main-4e507ed.tar.gz"
+        }
+      }
+    },
     {
       "tag": "main-e3b2646",
       "sha": "e3b26468dc91b476daba1f8aa0f18b287327a120",
@@ -961,46 +1001,6 @@
         "linux-amd64": {
           "name": "rebecca-linux-amd64-main-1e1e22f.tar.gz",
           "url": "https://github.com/Amiir-Dark/darkpanel/releases/download/dev-builds/rebecca-linux-amd64-main-1e1e22f.tar.gz"
-        }
-      }
-    },
-    {
-      "tag": "main-013b5a5",
-      "sha": "013b5a5325d6778f48d7eda185df17be8ae75101",
-      "branch": "main",
-      "workflow": "Binary Build",
-      "run_id": "43403041226",
-      "run_number": "179",
-      "created_at": "2026-11-13T09:40:59Z",
-      "release_tag": "dev-builds",
-      "assets": {
-        "linux-arm64": {
-          "name": "rebecca-linux-arm64-main-013b5a5.tar.gz",
-          "url": "https://github.com/Amiir-Dark/darkpanel/releases/download/dev-builds/rebecca-linux-arm64-main-013b5a5.tar.gz"
-        },
-        "linux-amd64": {
-          "name": "rebecca-linux-amd64-dev-013b5a5.tar.gz",
-          "url": "https://github.com/Amiir-Dark/darkpanel/releases/download/dev-builds/rebecca-linux-amd64-dev-013b5a5.tar.gz"
-        }
-      }
-    },
-    {
-      "tag": "dev-013b5a5",
-      "sha": "013b5a5325d6778f48d7eda185df17be8ae75101",
-      "branch": "main",
-      "workflow": "Binary Build",
-      "run_id": "43403041226",
-      "run_number": "179",
-      "created_at": "2026-11-13T09:40:59Z",
-      "release_tag": "dev-builds",
-      "assets": {
-        "linux-arm64": {
-          "name": "rebecca-linux-arm64-main-013b5a5.tar.gz",
-          "url": "https://github.com/Amiir-Dark/darkpanel/releases/download/dev-builds/rebecca-linux-arm64-main-013b5a5.tar.gz"
-        },
-        "linux-amd64": {
-          "name": "rebecca-linux-amd64-dev-013b5a5.tar.gz",
-          "url": "https://github.com/Amiir-Dark/darkpanel/releases/download/dev-builds/rebecca-linux-amd64-dev-013b5a5.tar.gz"
         }
       }
     }
